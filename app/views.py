@@ -54,9 +54,13 @@ def _trial_form_defaults() -> dict:
 
 def _stores_with_counts() -> list[dict]:
     rows = list_stores()
+    # 正式订单表被维护锁住时 counts 为 None：页面仍可加载、可提交试跑，
+    # 由试跑自己决定是拿到快照还是给出维护中的错误。
     counts = submitted_counts()
     for row in rows:
-        row["submitted_orders"] = counts.get(row["id"], 0)
+        row["submitted_orders"] = (
+            None if counts is None else counts.get(row["id"], 0)
+        )
     return rows
 
 

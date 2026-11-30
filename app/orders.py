@@ -14,6 +14,10 @@ from .db import get_db
 
 PAGE_SIZE = 25
 
+# 统计门店已提交订单数要扫正式订单表。正式表做独占维护时不能让页面无限期等锁，
+# 短暂等不到就放弃统计，页面照常渲染试跑表单。
+COUNT_LOCK_TIMEOUT_MS = 1_500
+
 
 class OrderError(Exception):
     """订单操作失败；消息直接展示给值班员。"""
@@ -23,15 +27,22 @@ def list_stores() -> list[dict]:
     return get_db().execute("SELECT id, name FROM stores ORDER BY id").fetchall()
 
 
-def submitted_counts() -> dict[int, int]:
-    rows = get_db().execute(
-        """
-        SELECT store_id, count(*) AS n
-        FROM orders
-        WHERE status = 'submitted'
-        GROUP BY store_id
-        """
-    ).fetchall()
+def submitted_counts() -> dict[int, int] | None:
+    """各门店已提交订单数；正式订单表被独占维护锁住时返回 None。"""
+    conn = get_db()
+    try:
+        with conn.transaction():
+            conn.execute(f"SET LOCAL lock_timeout = '{COUNT_LOCK_TIMEOUT_MS}ms'")
+            rows = conn.execute(
+                """
+                SELECT store_id, count(*) AS n
+                FROM orders
+                WHERE status = 'submitted'
+                GROUP BY store_id
+                """
+            ).fetchall()
+    except psycopg.errors.LockNotAvailable:
+        return None
     return {row["store_id"]: row["n"] for row in rows}
 
 

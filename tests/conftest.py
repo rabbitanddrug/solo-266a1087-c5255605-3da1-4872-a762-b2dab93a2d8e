@@ -53,15 +53,16 @@ def db(app):
 
 
 def temp_objects(conn) -> list[str]:
+    # 试跑快照与候选索引是会话级临时对象，建在临时 schema 里，
+    # 用跟踪临时对象的视图检查（会话结束后它们自动消失）。
     return [
-        row["name"]
+        row["relname"]
         for row in conn.execute(
             """
-            SELECT relname AS name FROM pg_class
-            WHERE relname LIKE 'trial\\_snap\\_%'
-            UNION ALL
-            SELECT indexname AS name FROM pg_indexes
-            WHERE indexname LIKE 'trial\\_snap\\_%'
+            SELECT relname FROM pg_class
+            JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+            WHERE pg_namespace.nspname LIKE 'pg_temp%'
+              AND relname LIKE 'trial\\_snap\\_%'
             """
         ).fetchall()
     ]

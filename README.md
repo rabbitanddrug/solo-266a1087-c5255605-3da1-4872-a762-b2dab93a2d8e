@@ -28,23 +28,31 @@ docker compose down -v
 
 ## 试跑做了什么
 
-一次试跑在**单个 PostgreSQL 事务**内完成：
+一次试跑分两步，中间只隔一次提交：
 
-1. `BEGIN ISOLATION LEVEL REPEATABLE READ`，拿到试跑受理时刻的数据快照；
-2. `CREATE TABLE trial_snap_<uuid> AS SELECT ... FROM orders WHERE status = 'submitted'`，
-   快照只含受理时已提交的订单；
-3. `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` 执行目标查询，得到**加索引前**的计划与行数；
-4. 在快照上 `CREATE INDEX`（按所选列顺序），`ANALYZE` 后重复同一查询，得到**加索引后**的计划与行数；
-5. 两次返回行数必须一致，否则判定试跑失败；
-6. 无论成功或任何一步报错，事务都 `ROLLBACK`，快照表与候选索引一并清理。
+1. **复制快照**：`BEGIN ISOLATION LEVEL REPEATABLE READ` 后执行
+   `CREATE TEMP TABLE trial_snap_<uuid> AS SELECT ... FROM orders WHERE status = 'submitted'`，
+   快照只含受理时已提交的订单（全部门店，不受所选门店限制），随后立即 `COMMIT`；
+2. **对照查询**：只在本次连接可见的临时表上加主键、`ANALYZE`，执行**加索引前**的
+   `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`，再在快照上按所选列顺序 `CREATE INDEX`
+   并 `ANALYZE`，重复同一查询得到**加索引后**的计划与行数；
+3. 两次返回行数必须一致，否则判定试跑失败；
+4. 无论成功或任何一步报错，都只展示错误、不展示对照，并清理本场快照与候选索引；
+   下一场重新复制快照。
 
 要点：
 
-- 两次查询读取的是同一份快照、同一时段边界，返回行数一致是展示对照的前提；
+- **快照复制完成即释放正式订单表锁**：读取 `orders` 的 `ACCESS SHARE` 锁随第 1 步的提交释放，
+  运维对正式订单表的独占维护不必再等整场试跑；后续建索引和两次查询只碰临时表，
+  维护即使一直持锁也不影响试跑完成；
+- 两次查询读取的是同一份完整快照、同一时段边界，返回行数一致是展示对照的前提；
+  试跑期间新提交的订单写入 `orders`，不会进入已受理快照；
 - 候选索引只建在 `trial_snap_*` 临时表上，`orders` 正式表不会被加索引；
-- 试跑期间可在「正式订单」页继续录入、提交，新订单写入 `orders`，不会进入已受理快照；
-- 任一步失败（参数、锁、建表、建索引、查询、行数校验）页面只显示错误，不显示对照；
-- 试跑用事务级 advisory lock 串行化，同一时刻只允许一个试跑。
+- 维护从受理起就占着 `orders`：复制快照等锁最多 `SNAPSHOT_LOCK_TIMEOUT_MS`（2 秒），
+  等不到就报“正式订单表正在维护”，页面不会无限期卡住；此时试跑页的门店已提交数
+  也可能显示“暂不可用”，但页面本身照常加载；
+- 试跑用会话级 advisory lock 串行化，锁一直持有到本场快照和候选索引清理完毕，
+  清理完成前再次点试跑会直接提示已有试跑。
 
 ## 页面
 
@@ -78,10 +86,10 @@ app/
   db.py            连接、建表、示例数据初始化
   schema.sql       门店 / 正式订单表
   orders.py        正式订单录入、提交
-  trial.py         快照 + 候选索引 + 两次 EXPLAIN 的事务式试跑
+  trial.py         快照复制（提交即释放正式表锁）+ 临时表上候选索引与两次 EXPLAIN
   views.py         页面路由
   templates/       试跑页、订单页
   static/style.css
-tests/             pytest（含并发提交隔离、失败回滚、锁冲突等用例）
+tests/             pytest（含并发提交隔离、失败清理、锁冲突与维护共存等用例）
 docker-compose.yml / Dockerfile / gunicorn.conf.py
 ```

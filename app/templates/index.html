@@ -16,7 +16,7 @@
         <option value="">请选择门店</option>
         {% for store in stores %}
           <option value="{{ store.id }}" {{ 'selected' if form.store_id == store.id|string else '' }}>
-            {{ store.id }} · {{ store.name }}（已提交 {{ store.submitted_orders }} 单）
+            {{ store.id }} · {{ store.name }}（{% if store.submitted_orders is not none %}已提交 {{ store.submitted_orders }} 单{% else %}已提交数暂不可用{% endif %}）
           </option>
         {% endfor %}
       </select>
@@ -54,7 +54,7 @@
 <section class="panel error-panel" role="alert">
   <h2>试跑失败</h2>
   <p>{{ error }}</p>
-  <p class="muted">临时快照与候选索引已回滚清理，正式订单数据未被改动。</p>
+  <p class="muted">本场快照与候选索引已清理，正式订单数据未被改动。</p>
 </section>
 {% endif %}
 

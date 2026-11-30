@@ -30,6 +30,10 @@ def submitted_count(conn) -> int:
     ).fetchone()["n"]
 
 
+def db_of(app):
+    return connect_db(app.config["DATABASE_URL"], app.config["APP_TIMEZONE"])
+
+
 def test_index_page_loads(client):
     response = client.get("/")
     assert response.status_code == 200
@@ -157,6 +161,122 @@ def test_active_trial_lock_blocks_second_trial(client, db):
     # 锁释放后可正常试跑。
     response = client.post("/trial", data=trial_form())
     assert "试跑对照" in response.get_data(as_text=True)
+
+
+def test_trial_lock_is_released_after_cleanup(client, db):
+    """本场清理完成后锁随请求释放，下一场可以直接开始。"""
+    response = client.post("/trial", data=trial_form())
+    assert "试跑对照" in response.get_data(as_text=True)
+    assert temp_objects(db) == []
+
+    # 同一连接上锁必须已释放，否则下一场会被自己的旧锁挡住。
+    leaked = db.execute(
+        """
+        SELECT count(*) AS n FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND ((classid::bigint << 32) | objid::bigint) = %s
+        """,
+        (trial_module.TRIAL_LOCK_KEY,),
+    ).fetchone()["n"]
+    assert leaked == 0
+    response = client.post("/trial", data=trial_form())
+    assert "试跑对照" in response.get_data(as_text=True)
+
+
+def test_snapshot_copy_releases_orders_lock_before_comparison(
+    client, app, monkeypatch
+):
+    """快照复制一完成，正式订单表读锁即释放；快照之后才建索引。"""
+    observed = {}
+    original = trial_module._explain
+
+    def probe_then_explain(conn, query, params):
+        # 这里已进入对照阶段（快照已提交）。从另一条连接对 orders 取
+        # ACCESS EXCLUSIVE 锁，应当立即成功而不是等本场试跑结束。
+        other = connect_db(
+            app.config["DATABASE_URL"], app.config["APP_TIMEZONE"]
+        )
+        try:
+            with other.transaction():
+                other.execute("SET LOCAL lock_timeout = '1000ms'")
+                other.execute("LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
+            observed["orders_lock_released"] = True
+        finally:
+            other.close()
+        return original(conn, query, params)
+
+    monkeypatch.setattr(trial_module, "_explain", probe_then_explain)
+    response = client.post("/trial", data=trial_form())
+
+    assert observed.get("orders_lock_released") is True
+    assert "试跑对照" in response.get_data(as_text=True)
+
+
+def test_maintenance_lock_blocks_snapshot_with_error(client, app):
+    """维护从受理起就占着正式表：快照复制等不到锁，只报错不卡死。"""
+    maintenance = connect_db(
+        app.config["DATABASE_URL"], app.config["APP_TIMEZONE"]
+    )
+    maintenance.autocommit = False
+    maintenance.execute("LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
+    try:
+        # orders 被维护锁住时，门店已提交数无法统计，但页面/试跑仍可继续。
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "已提交数暂不可用" in page.get_data(as_text=True)
+
+        response = client.post("/trial", data=trial_form())
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        # 维护锁阻塞了快照复制：只显示错误、不显示对照，也不无限期等待。
+        assert "试跑失败" in body
+        assert "维护" in body
+        assert "试跑对照" not in body
+        # 本场没有留下任何快照或候选索引。
+        session_db = db_of(app)
+        try:
+            assert temp_objects(session_db) == []
+        finally:
+            session_db.close()
+    finally:
+        maintenance.rollback()
+        maintenance.close()
+
+
+def test_snapshot_survives_maintenance_lock_during_comparison(
+    client, app, monkeypatch
+):
+    """快照复制完成后维护持锁，加索引与两次查询都只读本场快照。"""
+    original = trial_module._explain
+    calls = {"n": 0}
+    maintenance = connect_db(
+        app.config["DATABASE_URL"], app.config["APP_TIMEZONE"]
+    )
+    maintenance.autocommit = False
+
+    def lock_after_snapshot(conn, query, params):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # 第一次查询时快照已复制完；此刻让维护锁住正式订单表。
+            maintenance.execute("LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
+        return original(conn, query, params)
+
+    monkeypatch.setattr(trial_module, "_explain", lock_after_snapshot)
+    try:
+        response = client.post("/trial", data=trial_form())
+    finally:
+        maintenance.rollback()
+        maintenance.close()
+    body = response.get_data(as_text=True)
+
+    assert "试跑对照" in body
+    assert "试跑失败" not in body
+    assert calls["n"] == 2
+    session_db = db_of(app)
+    try:
+        assert temp_objects(session_db) == []
+    finally:
+        session_db.close()
 
 
 @pytest.mark.parametrize(
