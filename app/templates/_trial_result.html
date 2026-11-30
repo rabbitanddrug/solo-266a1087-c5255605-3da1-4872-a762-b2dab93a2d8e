@@ -1,0 +1,45 @@
+<section class="panel result-panel">
+  <div class="result-head">
+    <h2>试跑对照</h2>
+    <span class="badge ok">两次查询均执行成功</span>
+  </div>
+  <dl class="meta">
+    <div><dt>门店</dt><dd>{{ result.store_id }} · {{ result.store_name }}</dd></div>
+    <div><dt>时段</dt><dd>{{ result.range_start|dt }} — {{ result.range_end|dt }}</dd></div>
+    <div><dt>快照受理时刻</dt><dd>{{ result.snapshot_at|dt }}</dd></div>
+    <div><dt>快照订单数</dt><dd>{{ result.snapshot_rows }} 单（仅已提交）</dd></div>
+    <div><dt>候选索引</dt><dd><code>({{ result.index_columns|join(', ') }})</code></dd></div>
+  </dl>
+
+  <div class="compare">
+    {% for side, label, tone in [(result.before, '加索引前', 'before'), (result.after, '加索引后', 'after')] %}
+    <article class="plan-card {{ tone }}">
+      <h3>{{ label }}</h3>
+      <table class="metrics">
+        <tr><th>返回行数</th><td class="num strong">{{ side.rows }}</td></tr>
+        <tr><th>执行耗时</th><td class="num">{{ side.execution_time_ms|ms }} ms</td></tr>
+        <tr><th>规划耗时</th><td class="num">{{ side.planning_time_ms|ms }} ms</td></tr>
+        <tr><th>计划总成本</th><td class="num">{{ side.total_cost }}</td></tr>
+        {% if side.index_build_ms is defined and side.index_build_ms is not none %}
+        <tr><th>索引构建耗时</th><td class="num">{{ side.index_build_ms|ms }} ms</td></tr>
+        {% endif %}
+      </table>
+      <table class="plan-metrics">
+        {% for name, value in side.plan|plan_metrics %}<tr><th>{{ name }}</th><td>{{ value }}</td></tr>{% endfor %}
+      </table>
+      <ol class="node-list">
+        {% for node in side.node_types %}<li>{{ node }}</li>{% endfor %}
+      </ol>
+      <details>
+        <summary>完整执行计划 (EXPLAIN ANALYZE, JSON)</summary>
+        <pre>{{ side.plan_json }}</pre>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+
+  <p class="muted">
+    两次查询返回行数一致（{{ result.before.rows }} 行），读的是同一份快照。
+    试跑事务已回滚，候选索引未保留。
+  </p>
+</section>

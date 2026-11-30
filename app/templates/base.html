@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}订单库索引试跑{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('web.index') }}">订单库 · 索引试跑台</a>
+    <nav>
+      <a href="{{ url_for('web.index') }}" class="{{ 'active' if request.endpoint == 'web.index' or request.endpoint == 'web.trial' else '' }}">索引试跑</a>
+      <a href="{{ url_for('web.orders_page') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('web.orders') or request.endpoint == 'web.create_order_view' or request.endpoint == 'web.submit_order_view' else '' }}">正式订单</a>
+    </nav>
+  </header>
+
+  <main>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-stack">
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer>
+    试跑数据仅存在于一次数据库事务中；结束即回滚清理，不触碰正式订单表。
+  </footer>
+</body>
+</html>

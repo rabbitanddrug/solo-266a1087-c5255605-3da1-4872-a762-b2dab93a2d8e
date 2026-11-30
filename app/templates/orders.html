@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}正式订单 · 订单库{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>录入正式订单</h1>
+  <p class="lede">
+    这里的订单直接写入正式订单表。试跑进行中也可以提交，新订单不会进入已受理的快照。
+  </p>
+  {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="{{ url_for('web.create_order_view') }}" class="order-form">
+    <div class="field">
+      <label for="order_store">门店</label>
+      <select id="order_store" name="store_id" required>
+        <option value="">请选择门店</option>
+        {% for store in stores %}
+          <option value="{{ store.id }}" {{ 'selected' if form.store_id == store.id|string else '' }}>
+            {{ store.id }} · {{ store.name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="amount">金额（元）</label>
+      <input id="amount" name="amount" inputmode="decimal" placeholder="如 128.50" value="{{ form.amount }}" required>
+    </div>
+    <div class="field grow">
+      <label for="note">备注</label>
+      <input id="note" name="note" maxlength="200" placeholder="可选" value="{{ form.note }}">
+    </div>
+    <div class="actions">
+      <button type="submit" name="action" value="draft" class="ghost">保存草稿</button>
+      <button type="submit" name="action" value="submit" class="primary">提交订单</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="result-head">
+    <h2>正式订单</h2>
+    <span class="muted">共 {{ data.total }} 单 · 第 {{ data.page }}/{{ data.pages }} 页</span>
+  </div>
+  <div class="table-wrap">
+    <table class="orders-table">
+      <thead>
+        <tr>
+          <th>单号</th><th>门店</th><th class="num">金额</th><th>备注</th>
+          <th>状态</th><th>创建时间</th><th>提交时间</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for order in data.rows %}
+        <tr>
+          <td class="mono">{{ order.order_no }}</td>
+          <td>{{ order.store_id }} · {{ order.store_name }}</td>
+          <td class="num">{{ '%.2f'|format(order.amount) }}</td>
+          <td class="note">{{ order.note or '—' }}</td>
+          <td>
+            <span class="status {{ order.status }}">
+              {{ {'draft': '草稿', 'submitted': '已提交', 'cancelled': '已取消'}[order.status] }}
+            </span>
+          </td>
+          <td class="mono">{{ order.created_at|dt }}</td>
+          <td class="mono">{{ order.submitted_at|dt }}</td>
+          <td>
+            {% if order.status == 'draft' %}
+            <form method="post" action="{{ url_for('web.submit_order_view', order_id=order.id) }}">
+              <button type="submit" class="link">提交</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if data.pages > 1 %}
+  <nav class="pager">
+    {% if data.page > 1 %}<a href="{{ url_for('web.orders_page', page=data.page - 1) }}">上一页</a>{% endif %}
+    <span>第 {{ data.page }} / {{ data.pages }} 页</span>
+    {% if data.page < data.pages %}<a href="{{ url_for('web.orders_page', page=data.page + 1) }}">下一页</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

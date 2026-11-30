@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}索引试跑 · 订单库{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>按门店 + 时段查单：候选复合索引试跑</h1>
+  <p class="lede">
+    选择门店、时段和候选索引的列顺序。试跑先读取受理时刻的已提交订单快照，
+    在无候选索引时执行查询，再在同一份快照上建候选索引重新执行，
+    对照两次的实际执行计划与返回行数。
+  </p>
+
+  <form method="post" action="{{ url_for('web.trial') }}" class="trial-form">
+    <div class="field">
+      <label for="store_id">门店</label>
+      <select id="store_id" name="store_id" required>
+        <option value="">请选择门店</option>
+        {% for store in stores %}
+          <option value="{{ store.id }}" {{ 'selected' if form.store_id == store.id|string else '' }}>
+            {{ store.id }} · {{ store.name }}（已提交 {{ store.submitted_orders }} 单）
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="range_start">时段开始</label>
+      <input type="datetime-local" id="range_start" name="range_start" value="{{ form.range_start }}" required>
+    </div>
+    <div class="field">
+      <label for="range_end">时段结束</label>
+      <input type="datetime-local" id="range_end" name="range_end" value="{{ form.range_end }}" required>
+    </div>
+    <fieldset class="field order-field">
+      <legend>候选复合索引列顺序</legend>
+      {% set hints = {
+        'store_time': '门店在前：先按门店收窄，再按时间范围过滤',
+        'time_store': '时间在前：先按时间范围收窄，再按门店过滤'
+      } %}
+      {% for key, cols in index_orders.items() %}
+        <label class="radio-card">
+          <input type="radio" name="index_order" value="{{ key }}"
+                 {{ 'checked' if form.index_order == key else '' }}>
+          <span>
+            <code>({{ cols|join(', ') }})</code>
+            <small>{{ hints[key] }}</small>
+          </span>
+        </label>
+      {% endfor %}
+    </fieldset>
+    <button type="submit" class="primary">开始试跑</button>
+  </form>
+</section>
+
+{% if error %}
+<section class="panel error-panel" role="alert">
+  <h2>试跑失败</h2>
+  <p>{{ error }}</p>
+  <p class="muted">临时快照与候选索引已回滚清理，正式订单数据未被改动。</p>
+</section>
+{% endif %}
+
+{% if result %}
+  {% include "_trial_result.html" %}
+{% endif %}
+{% endblock %}
